@@ -9,10 +9,73 @@ import { useAppStore } from '@/store/app'
 
 const app = useAppStore()
 
-export const toWebClientLink = (row) => {
-  //v2
-  console.log(app.setting.rustdeskConfig)
-  window.open(`${app.setting.rustdeskConfig.api_server}/webclient/#/${row.id}`)
+export const toWebClientLink = async (row) => {
+  let popup
+  let timer
+  try {
+    const config = app.setting.rustdeskConfig
+    const api = new URL(config.api_server)
+    if (api.origin !== window.location.origin || api.protocol !== 'https:' ||
+        api.username || api.password || api.pathname !== '/' || api.search || api.hash) {
+      throw new Error('请从与 API Server 相同的 HTTPS 域名登录后台')
+    }
+    const token = localStorage.getItem('access_token')
+    localStorage.removeItem('option:local:access_token')
+    localStorage.removeItem('option:local:user_info')
+    if (!token) throw new Error('请先登录管理后台')
+    if (!config.id_server || !config.key || !row.id) {
+      throw new Error('服务器配置或设备 ID 不完整')
+    }
+
+    // Open during the click event, before awaiting, to avoid popup blocking.
+    popup = window.open('about:blank', '_blank')
+    if (!popup) throw new Error('请允许此站点打开 Web Client 窗口')
+    popup.opener = null
+    const controller = new AbortController()
+    timer = setTimeout(() => controller.abort(), 10000)
+    const response = await fetch(`${api.origin}/api/user/info`, {
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: controller.signal,
+    })
+    if (!response.ok) throw new Error('后台会话验证失败，请重新登录后重试')
+    const user = await response.json()
+    if (!user || typeof user.name !== 'string' || !user.name || user.error) {
+      throw new Error('用户信息响应无效，请检查 API')
+    }
+    if (localStorage.getItem('access_token') !== token) {
+      throw new Error('登录账号已变化，请重新打开 Web Client')
+    }
+    if (popup.closed) throw new Error('Web Client 窗口已关闭')
+
+    localStorage.setItem('custom-rendezvous-server', config.id_server)
+    localStorage.setItem('relay-server', config.relay_server || '')
+    localStorage.setItem('api-server', api.origin)
+    localStorage.setItem('key', config.key)
+    localStorage.setItem('option:local:user_info', JSON.stringify({
+      name: user.name,
+      display_name: user.display_name || null,
+      avatar: user.avatar || null,
+      status: user.status,
+      is_admin: user.is_admin,
+      info: user.info || {},
+    }))
+    localStorage.setItem('option:local:access_token', token)
+    popup.location.replace(`${api.origin}/webclient/#/${encodeURIComponent(row.id)}`)
+  } catch (error) {
+    if (popup && !popup.closed) popup.close()
+    // If navigation/storage failed after the copy, remove the partial session.
+    localStorage.removeItem('option:local:access_token')
+    localStorage.removeItem('option:local:user_info')
+    const message = error.name === 'AbortError'
+      ? '验证登录超时，请重试'
+      : (error.message || '无法打开 Web Client')
+    await ElMessageBox.alert(message, 'Web Client')
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export async function getPeerSlat (id) {
