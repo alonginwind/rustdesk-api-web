@@ -11,6 +11,8 @@ export function setToken (token) {
 }
 
 export function removeToken () {
+  localStorage.removeItem('option:local:access_token')
+  localStorage.removeItem('option:local:user_info')
   return localStorage.removeItem(TokenKey)
 }
 
